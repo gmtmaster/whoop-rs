@@ -29,8 +29,10 @@ pub const RECOVERY_INDEX_SCALE_BPM_PER_HR: f64 = 2.0;
 pub const W_ACTIVITY_BALANCE: f64 = 0.05;
 
 /// Logistic spread and offset so Z = 0 maps to ~58% (population-average recovery).
-pub const LOGISTIC_K: f64 = 1.6;
-pub const LOGISTIC_Z0: f64 = -0.20;
+pub const LOGISTIC_K: f64 = 1.0;
+pub const LOGISTIC_Z0: f64 = -0.32;
+/// Most z-units one driver can add or remove; approached smoothly by [`soft_cap`].
+pub const DRIVER_Z_CAP: f64 = 2.5;
 
 /// Recovery-band thresholds (WHOOP colour scheme).
 pub const BAND_RED_MAX: f64 = 34.0;
@@ -111,6 +113,12 @@ pub fn score_of(z: f64) -> f64 {
 pub fn z_score(value: f64, mean: f64, spread: f64) -> f64 {
     let sigma = (1.253 * spread).max(1e-9);
     (value - mean) / sigma
+}
+
+/// Bounds one driver's z to ±[`DRIVER_Z_CAP`] while keeping its order; near-linear around 0. Both the
+/// score and its per-driver breakdown pass every term through it.
+pub fn soft_cap(z: f64) -> f64 {
+    DRIVER_Z_CAP * (z / DRIVER_Z_CAP).tanh()
 }
 
 /// Overnight resting-HR DECLINE slope (bpm/hour) across the in-bed window. Negative = declining (the
@@ -226,7 +234,7 @@ pub fn recovery(input: &RecoveryInput) -> Option<f64> {
     if total_weight <= 0.0 {
         return None;
     }
-    let z = terms.iter().map(|t| t.0 * t.1).sum::<f64>() / total_weight;
+    let z = terms.iter().map(|t| soft_cap(t.0) * t.1).sum::<f64>() / total_weight;
     Some(score_of(z))
 }
 
@@ -499,18 +507,18 @@ mod tests {
         );
     }
 
-    /// Nine three-driver nights and the score each must return, spanning 0 to 100. The expectations
+    /// Nine three-driver nights and the score each must return, from deep red to high green. The expectations
     /// are literals, so a weight or logistic constant moving fails here instead of moving with itself.
     const SPREAD_NIGHTS: [(f64, f64, f64, f64); 9] = [
-        (26.0, 70.0, 0.40, 0.171112969842),
-        (32.0, 66.0, 0.55, 1.011365438792),
-        (38.0, 62.0, 0.65, 5.167958386150),
-        (44.0, 58.0, 0.75, 22.521055297547),
+        (26.0, 70.0, 0.40, 11.911677867628),
+        (32.0, 66.0, 0.55, 14.549497762800),
+        (38.0, 62.0, 0.65, 20.684094824914),
+        (44.0, 58.0, 0.75, 35.308091375673),
         (50.0, 55.0, 0.85, 57.932425214875),
-        (56.0, 52.0, 0.90, 85.376542210808),
-        (62.0, 49.0, 0.95, 96.116741498880),
-        (70.0, 46.0, 1.00, 99.316784313320),
-        (80.0, 42.0, 1.05, 99.924954045721),
+        (56.0, 52.0, 0.90, 76.501411631064),
+        (62.0, 49.0, 0.95, 86.263778900434),
+        (70.0, 46.0, 1.00, 90.928626065576),
+        (80.0, 42.0, 1.05, 92.807989942622),
     ];
     const SPREAD_TOL: f64 = 1e-9;
 
@@ -539,12 +547,12 @@ mod tests {
                 "hrv {h} rhr {r} sleep {s}: {out} != {want}"
             );
         }
-        // Each score is the weight-renormalised mean of the driver z's, squashed once. Resting HR is
+        // Each score is the weight-renormalised mean of the capped driver z's, squashed once. Resting HR is
         // inverted, so a sign flip on it moves every row.
         for (&(h, r, s, _), &out) in SPREAD_NIGHTS.iter().zip(&got) {
-            let z = (W_HRV * z_score(h, 50.0, 6.0 / 1.253)
-                + W_RHR * z_score(55.0, r, 3.0 / 1.253)
-                + W_SLEEP * (s - SLEEP_PERF_CENTER) / SLEEP_PERF_SCALE)
+            let z = (W_HRV * soft_cap(z_score(h, 50.0, 6.0 / 1.253))
+                + W_RHR * soft_cap(z_score(55.0, r, 3.0 / 1.253))
+                + W_SLEEP * soft_cap((s - SLEEP_PERF_CENTER) / SLEEP_PERF_SCALE))
                 / (W_HRV + W_RHR + W_SLEEP);
             assert!(
                 (out - score_of(z)).abs() < SPREAD_TOL,
@@ -553,7 +561,7 @@ mod tests {
         }
         // The fixture spans the range and rises with the composite, so no flat scorer can fit it.
         assert!(got.windows(2).all(|w| w[1] > w[0]), "not monotone: {got:?}");
-        assert!(got.last().unwrap() - got.first().unwrap() > 99.0);
+        assert!(got.last().unwrap() - got.first().unwrap() > 75.0);
         for null in [
             57.932425214875f64,
             got.iter().sum::<f64>() / got.len() as f64,
@@ -597,11 +605,23 @@ mod tests {
         };
         let supporting = night(62.0, 51.0, 15.0, 0.90, 0.4, -3.0, 75.0);
         let limiting = night(38.0, 62.0, 18.0, 0.62, 0.9, 1.5, 88.0);
-        assert!((supporting - 91.257225183808).abs() < SPREAD_TOL);
-        assert!((limiting - 5.719331490657).abs() < SPREAD_TOL);
+        assert!((supporting - 80.382253613020).abs() < SPREAD_TOL);
+        assert!((limiting - 21.830744480056).abs() < SPREAD_TOL);
         // Weights sum to 1.0 already, so seven terms and three must share one anchor, not two.
         let all_seven = night(50.0, 55.0, 16.0, SLEEP_PERF_CENTER, 0.0, 0.0, 40.0);
         assert!((all_seven - three_driver(50.0, 55.0, SLEEP_PERF_CENTER)).abs() < SPREAD_TOL);
+    }
+
+    /// One extreme driver cannot pin the score: the cap bounds it, keeps order, and barely moves an
+    /// ordinary night.
+    #[test]
+    fn soft_cap_bounds_extremes_without_reordering_them() {
+        assert_eq!(soft_cap(0.0), 0.0);
+        assert!((soft_cap(0.5) - 0.5).abs() < 0.01);
+        assert!((soft_cap(-3.0) + soft_cap(3.0)).abs() < 1e-12);
+        assert!(soft_cap(1.0) < soft_cap(2.0) && soft_cap(2.0) < soft_cap(5.0));
+        assert!(soft_cap(1e6) <= DRIVER_Z_CAP);
+        assert!(three_driver(1.0, 110.0, 0.0) > score_of(-DRIVER_Z_CAP) - SPREAD_TOL);
     }
 
     #[test]
@@ -654,7 +674,7 @@ mod tests {
             (46.0, 58.0, 0.75),
             (50.0, 55.0, 0.85),
             (56.0, 52.0, 0.90),
-            (62.0, 49.0, 0.95),
+            (80.0, 42.0, 1.05),
         ]
         .iter()
         .map(|&(h, r, s)| state(three_driver(h, r, s)))

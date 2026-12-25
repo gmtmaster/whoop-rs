@@ -40,7 +40,7 @@ use physio_algo::illness::{
     MIN_BASELINE_NIGHTS, SD_FLOOR,
 };
 use physio_algo::recovery::{
-    band, banked_nights, recovery, recovery_index_slope, score_of, state, DriverBaseline, HrSample,
+    band, banked_nights, recovery, recovery_index_slope, score_of, soft_cap, state, DriverBaseline, HrSample,
     RecoveryInput, RecoveryState, BAND_RED_MAX, BAND_YELLOW_MAX, HRV_MAX_MS, HRV_MIN_MS, LOGISTIC_K,
     LOGISTIC_Z0, RECOVERY_INDEX_MIN_BINS, RECOVERY_INDEX_SCALE_BPM_PER_HR, RESTING_HR_WINDOW_S,
     SKIN_TEMP_DEV_SCALE, SLEEP_PERF_CENTER, SLEEP_PERF_SCALE, STATE_LOW_FLOOR, STATE_MODERATE_FLOOR,
@@ -409,7 +409,7 @@ fn terms_with(p: &ScoreParams, i: &RecoveryInput) -> Vec<(DriverKind, f64, f64)>
     if let (Some(e), Some(b)) = (i.prior_day_effort, i.effort_baseline) {
         t.push((DriverKind::ActivityBalance, z_score_rep(b.mean, e, b.spread), p.w_activity_balance));
     }
-    t
+    t.into_iter().map(|(k, z, w)| (k, soft_cap(z), w)).collect()
 }
 
 fn score_with(p: &ScoreParams, i: &RecoveryInput) -> Option<f64> {

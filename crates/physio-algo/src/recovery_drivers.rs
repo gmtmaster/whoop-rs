@@ -9,7 +9,7 @@
 use crate::recovery::{
     RECOVERY_INDEX_SCALE_BPM_PER_HR, RecoveryInput, SKIN_TEMP_DEV_SCALE, SLEEP_PERF_CENTER,
     SLEEP_PERF_SCALE, W_ACTIVITY_BALANCE, W_HRV, W_RECOVERY_INDEX, W_RESP, W_RHR, W_SKIN_TEMP,
-    W_SLEEP, score_of, z_score,
+    W_SLEEP, score_of, soft_cap, z_score,
 };
 
 /// Half-width (°C) of the skin-temp band that reads as typical, inclusive at both edges. Outside it
@@ -85,7 +85,7 @@ fn shapley_points(terms: &[Term], total_weight: f64) -> Vec<f64> {
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| mask >> i & 1 == 1)
-                .map(|(_, t)| t.z * t.w)
+                .map(|(_, t)| soft_cap(t.z) * t.w)
                 .sum();
             score_of(z / total_weight)
         })
@@ -271,19 +271,19 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                (DriverKind::Hrv, 26.0),
-                (DriverKind::RestingHr, 6.0),
-                (DriverKind::ActivityBalance, -3.0),
-                (DriverKind::RecoveryIndex, 2.0),
+                (DriverKind::Hrv, 17.0),
+                (DriverKind::RestingHr, 5.0),
+                (DriverKind::ActivityBalance, -2.0),
                 (DriverKind::Sleep, 1.0),
-                (DriverKind::Respiratory, 1.0),
+                (DriverKind::RecoveryIndex, 1.0),
+                (DriverKind::Respiratory, 0.0),
                 (DriverKind::SkinTemp, 0.0),
             ]
         );
     }
 
-    /// The night a leave-one-out marginal got wrong: HRV alone saturates the logistic, so it scored
-    /// +20 and the other four drivers each read exactly 0 — including a resting heart rate 16 bpm
+    /// A night whose HRV sits far beyond the cap: a leave-one-out marginal would hide the other four
+    /// drivers behind it, including a resting heart rate 16 bpm
     /// below its own baseline. Every present driver here is off baseline, so none may read 0.
     #[test]
     fn a_saturated_score_still_attributes_every_off_baseline_driver() {
@@ -304,18 +304,18 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                (DriverKind::Hrv, 31.0),
-                (DriverKind::RestingHr, 13.0),
-                (DriverKind::Respiratory, -3.0),
+                (DriverKind::Hrv, 24.0),
+                (DriverKind::RestingHr, 8.0),
                 (DriverKind::Sleep, 2.0),
+                (DriverKind::Respiratory, -2.0),
                 (DriverKind::SkinTemp, -1.0),
             ]
         );
-        // The score itself is pinned, which is what broke the old attribution.
+        // The score itself sits at the top of what the cap allows.
         let score = crate::recovery::recovery(&input).expect("a usable baseline scores");
         assert!(
-            score > 99.9,
-            "score {score} is not saturated, so this is the wrong fixture"
+            score > 89.0,
+            "score {score} is not near the top, so this is the wrong fixture"
         );
         // Not one present driver is off its baseline and silent.
         for r in &rows {
@@ -327,7 +327,7 @@ mod tests {
             );
             assert_ne!(
                 r.delta_points, 0.0,
-                "{:?} moved a saturated score by nothing",
+                "{:?} moved the score by nothing",
                 r.kind
             );
         }
@@ -362,7 +362,7 @@ mod tests {
         assert!(!rows.iter().any(|r| r.kind == DriverKind::RestingHr));
         // The HRV term now carries the weight the resting-HR term released.
         let hrv = rows.iter().find(|r| r.kind == DriverKind::Hrv).unwrap();
-        assert_eq!(hrv.delta_points, 32.0);
+        assert_eq!(hrv.delta_points, 21.0);
     }
 
     #[test]
@@ -442,7 +442,7 @@ mod tests {
     }
 
     /// The typical band and the points the row shows do not share an edge: the penalty is continuous
-    /// and has no deadband, so a row reads "typical" at +0.22 °C while already costing a whole point.
+    /// and has no deadband, so a row can read outside typical at +0.32 °C before costing a whole point.
     #[test]
     fn the_typical_band_edge_and_the_first_lost_point_do_not_coincide() {
         let seen = |dev: f64| {
@@ -450,16 +450,14 @@ mod tests {
             (r.verdict, r.delta_points)
         };
         assert_eq!(seen(0.20), (DriverVerdict::Neutral, 0.0));
-        assert_eq!(seen(0.22), (DriverVerdict::Neutral, -1.0));
-        assert_eq!(
-            seen(SKIN_TEMP_TYPICAL_BAND_C),
-            (DriverVerdict::Neutral, -1.0)
-        );
-        assert_eq!(seen(-0.22), (DriverVerdict::Neutral, -1.0));
+        assert_eq!(seen(SKIN_TEMP_TYPICAL_BAND_C), (DriverVerdict::Neutral, 0.0));
+        assert_eq!(seen(0.32), (DriverVerdict::LimitingHigh, 0.0));
+        assert_eq!(seen(0.34), (DriverVerdict::LimitingHigh, -1.0));
+        assert_eq!(seen(-0.34), (DriverVerdict::LimitingLow, -1.0));
     }
 
     #[test]
-    fn the_logistic_saturates_the_swing_at_the_range_ends() {
+    fn the_driver_cap_bounds_the_swing_at_the_range_ends() {
         let hrv_delta = |hrv: f64| {
             two_term(|i| i.hrv = hrv)
                 .iter()
@@ -467,8 +465,8 @@ mod tests {
                 .unwrap()
                 .delta_points
         };
-        assert_eq!(hrv_delta(5000.0), 42.0);
-        assert_eq!(hrv_delta(-5000.0), -58.0);
+        assert_eq!(hrv_delta(5000.0), 32.0);
+        assert_eq!(hrv_delta(-5000.0), -40.0);
         // A zero-spread baseline saturates through the z-score floor rather than diverging.
         let zero_spread = driver_rows(&RecoveryInput {
             hrv: 60.0,
@@ -480,7 +478,7 @@ mod tests {
             rhr_baseline: Some(baseline(55.0, 3.0)),
             ..Default::default()
         });
-        assert_eq!(zero_spread[0].delta_points, 42.0);
+        assert_eq!(zero_spread[0].delta_points, 32.0);
     }
 
     #[test]
