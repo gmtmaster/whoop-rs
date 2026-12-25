@@ -40,7 +40,7 @@ use physio_algo::illness::{
     MIN_BASELINE_NIGHTS, SD_FLOOR,
 };
 use physio_algo::recovery::{
-    band, banked_nights, recovery, recovery_index_slope, score_of, state, DriverBaseline, HrSample,
+    band, banked_nights, recovery, recovery_index_slope, score_of, soft_cap, state, DriverBaseline, HrSample,
     RecoveryInput, RecoveryState, BAND_RED_MAX, BAND_YELLOW_MAX, HRV_MAX_MS, HRV_MIN_MS, LOGISTIC_K,
     LOGISTIC_Z0, RECOVERY_INDEX_MIN_BINS, RECOVERY_INDEX_SCALE_BPM_PER_HR, RESTING_HR_WINDOW_S,
     SKIN_TEMP_DEV_SCALE, SLEEP_PERF_CENTER, SLEEP_PERF_SCALE, STATE_LOW_FLOOR, STATE_MODERATE_FLOOR,
@@ -93,7 +93,7 @@ const GATE_STATE_ABS_CASES: [(f64, RecoveryState); 6] = [
     (24.9, RecoveryState::Depleted),
     (49.9, RecoveryState::Low),
     (69.9, RecoveryState::Moderate),
-    (87.9, RecoveryState::Primed),
+    (79.9, RecoveryState::Primed),
     (100.0, RecoveryState::Peak),
 ];
 /// The five contiguous runs the floors must cut over the 0.1 grid, as LITERALS, so raising a floor is
@@ -103,7 +103,7 @@ const GATE_STATE_RUN_STARTS: [(RecoveryState, f64); 5] = [
     (RecoveryState::Low, 25.0),
     (RecoveryState::Moderate, 50.0),
     (RecoveryState::Primed, 70.0),
-    (RecoveryState::Peak, 88.0),
+    (RecoveryState::Peak, 80.0),
 ];
 /// Five real three-driver nights that must land in the five states, in order.
 const GATE_STATE_REACHED: [(f64, f64, f64); 5] =
@@ -409,7 +409,7 @@ fn terms_with(p: &ScoreParams, i: &RecoveryInput) -> Vec<(DriverKind, f64, f64)>
     if let (Some(e), Some(b)) = (i.prior_day_effort, i.effort_baseline) {
         t.push((DriverKind::ActivityBalance, z_score_rep(b.mean, e, b.spread), p.w_activity_balance));
     }
-    t
+    t.into_iter().map(|(k, z, w)| (k, soft_cap(z), w)).collect()
 }
 
 fn score_with(p: &ScoreParams, i: &RecoveryInput) -> Option<f64> {
