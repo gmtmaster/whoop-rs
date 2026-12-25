@@ -43,7 +43,7 @@ pub const BAND_YELLOW_MAX: f64 = 67.0;
 pub const STATE_LOW_FLOOR: f64 = 25.0;
 pub const STATE_MODERATE_FLOOR: f64 = 50.0;
 pub const STATE_PRIMED_FLOOR: f64 = 70.0;
-pub const STATE_PEAK_FLOOR: f64 = 88.0;
+pub const STATE_PEAK_FLOOR: f64 = 80.0;
 
 /// Sleep-performance centre ("good night") and scale.
 pub const SLEEP_PERF_CENTER: f64 = 0.85;
@@ -644,7 +644,7 @@ mod tests {
         assert_eq!(state(STATE_MODERATE_FLOOR), RecoveryState::Moderate);
         assert_eq!(state(69.9), RecoveryState::Moderate);
         assert_eq!(state(STATE_PRIMED_FLOOR), RecoveryState::Primed);
-        assert_eq!(state(87.9), RecoveryState::Primed);
+        assert_eq!(state(79.9), RecoveryState::Primed);
         assert_eq!(state(STATE_PEAK_FLOOR), RecoveryState::Peak);
         assert_eq!(state(100.0), RecoveryState::Peak);
 
@@ -664,7 +664,7 @@ mod tests {
                 (RecoveryState::Low, 25.0),
                 (RecoveryState::Moderate, 50.0),
                 (RecoveryState::Primed, 70.0),
-                (RecoveryState::Peak, 88.0),
+                (RecoveryState::Peak, 80.0),
             ]
         );
 
@@ -691,7 +691,7 @@ mod tests {
         );
 
         // Classifiers that do no work: one word for every score, and a single split at the midpoint.
-        let probes = [0.0, 24.9, 25.0, 49.9, 50.0, 69.9, 70.0, 87.9, 88.0, 100.0];
+        let probes = [0.0, 24.9, 25.0, 49.9, 50.0, 69.9, 70.0, 79.9, 80.0, 100.0];
         let always: fn(f64) -> RecoveryState = |_| RecoveryState::Moderate;
         let split: fn(f64) -> RecoveryState = |s| {
             if s < 50.0 {

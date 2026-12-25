@@ -93,7 +93,7 @@ const GATE_STATE_ABS_CASES: [(f64, RecoveryState); 6] = [
     (24.9, RecoveryState::Depleted),
     (49.9, RecoveryState::Low),
     (69.9, RecoveryState::Moderate),
-    (87.9, RecoveryState::Primed),
+    (79.9, RecoveryState::Primed),
     (100.0, RecoveryState::Peak),
 ];
 /// The five contiguous runs the floors must cut over the 0.1 grid, as LITERALS, so raising a floor is
@@ -103,7 +103,7 @@ const GATE_STATE_RUN_STARTS: [(RecoveryState, f64); 5] = [
     (RecoveryState::Low, 25.0),
     (RecoveryState::Moderate, 50.0),
     (RecoveryState::Primed, 70.0),
-    (RecoveryState::Peak, 88.0),
+    (RecoveryState::Peak, 80.0),
 ];
 /// Five real three-driver nights that must land in the five states, in order.
 const GATE_STATE_REACHED: [(f64, f64, f64); 5] =
